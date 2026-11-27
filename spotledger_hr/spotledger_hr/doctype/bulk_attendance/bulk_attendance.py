@@ -3,11 +3,12 @@
 # For license information, please see license.txt
 
 import frappe
+from frappe import _
 from frappe.model.document import Document
-from frappe.utils import getdate, get_datetime, cstr, get_time
+from frappe.utils import add_days, getdate, get_datetime, cstr, get_time, strip_html_tags
 from datetime import datetime, timedelta
 import json
-from spotledger_hr.utilities.employee_utils import absent_blocked_by_holiday
+from spotledger_hr.utilities.employee_utils import absent_blocked_by_holiday, get_holiday_list_for_employee
 
 
 class BulkAttendance(Document):
@@ -478,3 +479,226 @@ class BulkAttendance(Document):
 
         return result
 
+
+# ---------------------------------------------------------------------------
+# Per-employee day view (Peachtree "Bulk Attendance" window).
+# Nothing is stored on a Bulk Attendance document: the window reads Employee Checkins,
+# the Holiday List and Attendance live, writes check-in corrections straight to Employee
+# Checkin, and creates Attendance for the days that have none.
+# ---------------------------------------------------------------------------
+
+MAX_DAYS = 62
+
+
+def _check_range(from_date, to_date):
+    from_date, to_date = getdate(from_date), getdate(to_date)
+    if from_date > to_date:
+        frappe.throw(_("From Date cannot be after To Date"))
+    if (to_date - from_date).days + 1 > MAX_DAYS:
+        frappe.throw(_("Choose at most {0} days at a time").format(MAX_DAYS))
+    return from_date, to_date
+
+
+def _absent_on_holiday_allowed(rule):
+    return bool(rule and frappe.get_cached_value("Attendance Rule", rule, "allow_absent_on_holiday"))
+
+
+def _employee_days(employee, from_date, to_date):
+    """One entry per calendar day for `employee`: day type (Working / Weekly Off / Holiday),
+    first IN and last OUT check-in, and the Attendance already marked for that day.
+    Check-ins are grouped by their attendance date (custom_attendance_date) when set, so an
+    overnight shift's OUT after midnight stays on the day the shift started."""
+    from_date, to_date = _check_range(from_date, to_date)
+    emp = frappe.db.get_value(
+        "Employee", employee, ["name", "employee_name", "company", "custom_attendance_rule"], as_dict=True
+    )
+    if not emp:
+        frappe.throw(_("Employee {0} not found").format(employee))
+
+    holiday_list = get_holiday_list_for_employee(employee, raise_exception=False)
+    off = {}
+    if holiday_list:
+        for h in frappe.get_all(
+            "Holiday",
+            filters={"parent": holiday_list, "holiday_date": ["between", [from_date, to_date]]},
+            fields=["holiday_date", "weekly_off", "description"],
+        ):
+            d = off.setdefault(getdate(h.holiday_date), {"weekly_off": True, "names": []})
+            if not h.weekly_off:
+                d["weekly_off"] = False
+                name = strip_html_tags(h.description or "").strip()
+                if name:
+                    d["names"].append(name)
+
+    punches = {}
+    for c in frappe.get_all(
+        "Employee Checkin",
+        filters={
+            "employee": employee,
+            "time": ["between", [f"{add_days(from_date, -1)} 00:00:00", f"{add_days(to_date, 1)} 23:59:59"]],
+        },
+        fields=["name", "time", "log_type", "custom_attendance_date"],
+        order_by="time asc",
+    ):
+        day = getdate(c.custom_attendance_date) if c.custom_attendance_date else getdate(c.time)
+        if from_date <= day <= to_date:
+            punches.setdefault(day, []).append(c)
+
+    marked = {}
+    for a in frappe.get_all(
+        "Attendance",
+        filters={"employee": employee, "attendance_date": ["between", [from_date, to_date]], "docstatus": ["<", 2]},
+        fields=["name", "status", "docstatus", "attendance_date"],
+        order_by="docstatus asc",
+    ):
+        marked[getdate(a.attendance_date)] = a  # a submitted record wins over a draft
+
+    days = []
+    day = from_date
+    while day <= to_date:
+        o = off.get(day)
+        day_type = "Working" if not o else ("Weekly Off" if o["weekly_off"] else "Holiday")
+        logs = punches.get(day, [])
+        first_in = next((c for c in logs if c.log_type == "IN"), None)
+        last_out = next((c for c in reversed(logs) if c.log_type == "OUT"), None)
+        if first_in and last_out:
+            status = "Present"
+        elif first_in or last_out:
+            status = "Incomplete"
+        else:
+            status = "Missing" if day_type == "Working" else day_type
+        a = marked.get(day)
+        days.append({
+            "date": str(day),
+            "day_type": day_type,
+            "holiday": ", ".join(o["names"]) if o and not o["weekly_off"] else "",
+            "in_name": first_in.name if first_in else None,
+            "in_time": str(first_in.time) if first_in else None,
+            "out_name": last_out.name if last_out else None,
+            "out_time": str(last_out.time) if last_out else None,
+            "punches": len(logs),
+            "status": status,
+            "attendance": a.name if a else None,
+            "attendance_status": a.status if a else None,
+            "attendance_docstatus": a.docstatus if a else None,
+        })
+        day = add_days(day, 1)
+
+    return {
+        "employee": emp.name,
+        "employee_name": emp.employee_name,
+        "company": emp.company,
+        "attendance_rule": emp.custom_attendance_rule,
+        "absent_on_holiday_allowed": _absent_on_holiday_allowed(emp.custom_attendance_rule),
+        "holiday_list": holiday_list,
+        "days": days,
+    }
+
+
+@frappe.whitelist()
+def get_employee_days(employee, from_date, to_date):
+    frappe.has_permission("Employee", "read", doc=employee, throw=True)
+    frappe.has_permission("Employee Checkin", "read", throw=True)
+    return _employee_days(employee, from_date, to_date)
+
+
+def _apply_punch(employee, day, log_type, name, new_time):
+    """Make the day's first IN / last OUT check-in match new_time: update it, create it, or
+    delete it when the time was cleared. Returns "updated", "created", "deleted" or None."""
+    if new_time:
+        new_time = get_datetime(new_time)
+        if name:
+            doc = frappe.get_doc("Employee Checkin", name)
+            if doc.employee != employee or doc.log_type != log_type:
+                frappe.throw(_("Check-in {0} does not belong to this employee's {1}").format(name, log_type))
+            if get_datetime(doc.time) == new_time:
+                return None  # this side of the day wasn't changed
+            doc.time = new_time
+            doc.custom_attendance_date = day
+            doc.save()
+            return "updated"
+        frappe.get_doc({
+            "doctype": "Employee Checkin", "employee": employee, "log_type": log_type,
+            "time": new_time, "custom_attendance_date": day,
+        }).insert()
+        return "created"
+    if name:
+        if frappe.db.get_value("Employee Checkin", name, "employee") != employee:
+            frappe.throw(_("Check-in {0} does not belong to this employee").format(name))
+        frappe.delete_doc("Employee Checkin", name)
+        return "deleted"
+    return None
+
+
+@frappe.whitelist()
+def save_employee_days(employee, changes):
+    """changes: [{date, in_name, in_time, out_name, out_time}] with full datetimes ("" clears).
+    All or nothing: an error rolls back the whole request."""
+    frappe.has_permission("Employee", "read", doc=employee, throw=True)
+    changes = json.loads(changes) if isinstance(changes, str) else changes
+    counts = {"updated": 0, "created": 0, "deleted": 0}
+    already_marked = []
+    for ch in changes or []:
+        day = str(getdate(ch["date"]))
+        if ch.get("in_time") and ch.get("out_time") and get_datetime(ch["out_time"]) <= get_datetime(ch["in_time"]):
+            frappe.throw(_("{0}: check-out must be after check-in").format(frappe.format(day, "Date")))
+        touched = False
+        for log_type, nk, tk in (("IN", "in_name", "in_time"), ("OUT", "out_name", "out_time")):
+            r = _apply_punch(employee, day, log_type, ch.get(nk), ch.get(tk))
+            if r:
+                counts[r] += 1
+                touched = True
+        if touched and frappe.db.exists("Attendance", {"employee": employee, "attendance_date": day, "docstatus": 1}):
+            already_marked.append(day)
+    counts["already_marked"] = already_marked
+    return counts
+
+
+@frappe.whitelist()
+def create_employee_attendance(employee, from_date, to_date, absent_off_days=None):
+    """Create and submit Attendance for every day in the range that has none:
+    Present when the day has an IN and an OUT, Absent for a working day with no check-ins.
+    Weekly offs and holidays with no check-ins are left unmarked unless their date is in
+    absent_off_days (the user chose to mark them Absent). Days with only an IN or only an
+    OUT are skipped: they need fixing first."""
+    frappe.has_permission("Attendance", "create", throw=True)
+    absent_off_days = set(json.loads(absent_off_days) if isinstance(absent_off_days, str) else (absent_off_days or []))
+    data = _employee_days(employee, from_date, to_date)
+    res = {"present": 0, "absent": 0, "absent_off_days": 0, "already_marked": 0, "off_days_skipped": 0,
+           "incomplete": [], "failed": []}
+    for d in data["days"]:
+        if d["attendance"]:
+            res["already_marked"] += 1
+            continue
+        if d["status"] == "Incomplete":
+            res["incomplete"].append(d["date"])
+            continue
+        off_day = d["day_type"] != "Working"
+        if d["status"] == "Present":
+            status = "Present"
+        elif d["status"] == "Missing" or (off_day and d["date"] in absent_off_days):
+            status = "Absent"
+        else:
+            res["off_days_skipped"] += 1
+            continue
+        doc = {"doctype": "Attendance", "employee": employee, "attendance_date": d["date"],
+               "status": status, "company": data["company"]}
+        if status == "Present":
+            doc["in_time"], doc["out_time"] = d["in_time"], d["out_time"]
+        frappe.db.savepoint("bulk_attendance_day")
+        try:
+            att = frappe.get_doc(doc)
+            att.insert()
+            att.submit()
+        except Exception as e:
+            frappe.db.rollback(save_point="bulk_attendance_day")
+            frappe.clear_messages()
+            res["failed"].append({"date": d["date"], "error": strip_html_tags(str(e))[:300]})
+            continue
+        if status == "Present":
+            res["present"] += 1
+        elif off_day:
+            res["absent_off_days"] += 1
+        else:
+            res["absent"] += 1
+    return res

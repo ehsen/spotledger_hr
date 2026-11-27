@@ -85,7 +85,7 @@ class TestAbsentOnHoliday(unittest.TestCase):
 
 	def test_bulk_create_skips_holiday_rows(self):
 		frappe.db.set_value('Employee', self.employee, 'custom_attendance_required', 1)
-		bulk = frappe.get_doc(dict(doctype='Bulk Attendance', from_date=NAMED, to_date=WORKDAY))
+		bulk = frappe.get_doc(dict(doctype='Bulk Attendance', employee=self.employee, from_date=NAMED, to_date=WORKDAY))
 		bulk.append('attendance_data', dict(employee=self.employee, employee_name='x', day=NAMED, status='Holiday'))
 		bulk.append('attendance_data', dict(employee=self.employee, employee_name='x', day=WORKDAY, status='Absent'))
 		bulk.insert()

@@ -12,6 +12,7 @@ class TestBulkAttendance(unittest.TestCase):
 		self.bulk_attendance = frappe.get_doc({
 			"doctype": "Bulk Attendance",
 			"title": "Test Bulk Attendance",
+			"employee": frappe.db.get_value("Employee", {"status": "Active"}),  # Employee is mandatory
 			"from_date": getdate(),
 			"to_date": getdate()
 		})

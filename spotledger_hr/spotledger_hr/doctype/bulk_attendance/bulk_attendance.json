@@ -59,7 +59,8 @@
    "fieldtype": "Link",
    "label": "Employee",
    "options": "Employee",
-   "in_list_view": 1
+   "in_list_view": 1,
+   "reqd": 1
   },
   {
    "fetch_from": "employee.employee_name",
@@ -101,7 +102,7 @@
   }
  ],
  "links": [],
- "modified": "2025-10-10 00:00:00.000000",
+ "modified": "2026-11-27 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "Spotledger Hr",
  "name": "Bulk Attendance",
