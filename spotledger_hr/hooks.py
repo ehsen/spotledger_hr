@@ -166,6 +166,13 @@ doc_events = {
     },
 	"Journal Entry": {
 		"before_validate": "spotledger_hr.payroll_overrides.split_party_required_lines",
+	},
+	"Salary Slip": {
+		"on_submit": "spotledger_hr.payroll_advance_link.link_deductions",
+		"on_cancel": "spotledger_hr.payroll_advance_link.unlink_deductions",
+	},
+	"Employee Advance Deduction": {
+		"before_cancel": "spotledger_hr.payroll_advance_link.block_cancel_if_processed",
 	}
 }
 
