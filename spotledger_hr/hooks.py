@@ -85,7 +85,10 @@ doctype_js = {
 
 # add methods and filters to jinja environment
 jinja = {
-	"methods": ["spotledger_hr.utilities.qr_code_generator.get_employee_qr_code_with_legacy_code"],
+	"methods": [
+		"spotledger_hr.utilities.qr_code_generator.get_employee_qr_code_with_legacy_code",
+		"spotledger_hr.api.advance_entry.get_advance_slip_data",
+	],
 # 	"filters": "spotledger_hr.utils.jinja_filters"
 }
 
