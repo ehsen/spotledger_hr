@@ -85,7 +85,10 @@ doctype_js = {
 
 # add methods and filters to jinja environment
 jinja = {
-	"methods": ["spotledger_hr.utilities.qr_code_generator.get_employee_qr_code_with_legacy_code"],
+	"methods": [
+		"spotledger_hr.utilities.qr_code_generator.get_employee_qr_code_with_legacy_code",
+		"spotledger_hr.api.advance_entry.get_advance_slip_data",
+	],
 # 	"filters": "spotledger_hr.utils.jinja_filters"
 }
 
@@ -163,6 +166,13 @@ doc_events = {
     },
 	"Journal Entry": {
 		"before_validate": "spotledger_hr.payroll_overrides.split_party_required_lines",
+	},
+	"Salary Slip": {
+		"on_submit": "spotledger_hr.payroll_advance_link.link_deductions",
+		"on_cancel": "spotledger_hr.payroll_advance_link.unlink_deductions",
+	},
+	"Employee Advance Deduction": {
+		"before_cancel": "spotledger_hr.payroll_advance_link.block_cancel_if_processed",
 	}
 }
 
