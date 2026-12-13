@@ -114,8 +114,23 @@ def t_future():
 	check("employee record unchanged until then", frappe.db.get_value("Employee", emp, "custom_pay_basis") == "Full attendance")
 
 
+def seed_attendance(emp, month):
+	"""One submitted Present day in the month, so an attendance-paid employee is not blocked as 'Attendance missing'."""
+	if not frappe.db.get_value("Employee", emp, "custom_attendance_required"):
+		return
+	day = frappe.utils.add_days(month, 1)
+	if frappe.db.exists("Attendance", {"employee": emp, "docstatus": 1, "attendance_date": ["between", [month, frappe.utils.get_last_day(month)]]}):
+		return
+	d = frappe.get_doc({"doctype": "Attendance", "employee": emp, "attendance_date": day, "status": "Present",
+		"company": frappe.db.get_value("Employee", emp, "company")})
+	d.flags.ignore_validate = True
+	d.insert(ignore_permissions=True)
+	frappe.db.set_value("Attendance", d.name, "docstatus", 1)
+
+
 def t_slip_effect():
 	emp = wage_emp()
+	seed_attendance(emp, DEC)
 	base = flt(frappe.db.get_value("Salary Structure Assignment", {"employee": emp, "docstatus": 1}, "base", order_by="from_date desc"))
 	H.pay_sheet_save(DEC, [{"employee": emp, "field": "paid_days", "value": 25}]) if False else None
 	dept = frappe.db.get_value("Employee", emp, "department")

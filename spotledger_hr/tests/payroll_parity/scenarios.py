@@ -145,8 +145,23 @@ def t_join_leave():
 
 
 # 5 -------------------------------------------------------------- wages: hours override
+def seed_attendance(emp, month):
+	"""One submitted Present day in the month, so an attendance-paid employee is not blocked as 'Attendance missing'."""
+	if not frappe.db.get_value("Employee", emp, "custom_attendance_required"):
+		return
+	day = frappe.utils.add_days(month, 1)
+	if frappe.db.exists("Attendance", {"employee": emp, "docstatus": 1, "attendance_date": ["between", [month, frappe.utils.get_last_day(month)]]}):
+		return
+	d = frappe.get_doc({"doctype": "Attendance", "employee": emp, "attendance_date": day, "status": "Present",
+		"company": frappe.db.get_value("Employee", emp, "company")})
+	d.flags.ignore_validate = True
+	d.insert(ignore_permissions=True)
+	frappe.db.set_value("Attendance", d.name, "docstatus", 1)
+
+
 def t_hours():
 	emp = pick("Breeze Wages", n=1, basis="Full attendance")[0]
+	seed_attendance(emp, NOV)
 	dept = frappe.db.get_value("Employee", emp, "department")
 	r0 = row_of(H.pay_sheet(NOV, department=dept), emp)
 	H.pay_sheet_save(NOV, [{"employee": emp, "field": "overtime_hours", "value": 10}])

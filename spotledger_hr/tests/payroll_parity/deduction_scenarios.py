@@ -124,7 +124,20 @@ def t_defaults():
 	check("company has a default Holiday List", bool(frappe.db.get_value("Company", "Breeze Frost Industries (Pvt) Limited", "default_holiday_list")))
 
 
-for name, fn in [("categories", t_categories), ("gate", t_gate), ("lwp", t_lwp_and_absent), ("weekly offs", t_weekly_offs), ("defaults", t_defaults)]:
+def t_missing_attendance():
+	emp = frappe.db.sql("select name from tabEmployee where status='Active' and custom_attendance_required=1 and company='Breeze Frost Industries (Pvt) Limited' limit 1")[0][0]
+	dept = frappe.db.get_value("Employee", emp, "department")
+	frappe.db.delete("Attendance", {"employee": emp, "attendance_date": ["between", ["2026-12-01", "2026-12-31"]]})
+	r = row_of(H.pay_sheet("2026-12-01", department=dept), emp)
+	check("no attendance: no salary, row says so", r and r["status"] == "Error" and r.get("att_missing") and "Attendance missing" in (r["error"] or ""), r and r.get("error"))
+	post = H.pay_sheet_post("2026-12-01", department=dept)
+	check("post leaves the employee out with the reason", any(x["employee"] == emp and "Attendance missing" in x["reason"] for x in post["skipped"]), post["skipped"][:2])
+	att = H.pay_sheet_attendance("2026-12-01", employees=[emp])
+	check("attendance check reports no check-ins for December", att["through"] is None and att["required"] == 1, att)
+	frappe.db.rollback()
+
+
+for name, fn in [("categories", t_categories), ("gate", t_gate), ("lwp", t_lwp_and_absent), ("weekly offs", t_weekly_offs), ("defaults", t_defaults), ("missing attendance", t_missing_attendance)]:
 	print("==", name, flush=True)
 	run(name, fn)
 
