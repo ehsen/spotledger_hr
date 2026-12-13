@@ -40,6 +40,7 @@ the real per-period values still come from CustomSalarySlip on the actual
 slip.
 """
 
+import frappe
 from frappe.utils import flt
 from hrms.payroll.doctype.salary_structure_assignment.salary_structure_assignment import (
     SalaryStructureAssignment,
@@ -55,6 +56,12 @@ from spotledger_hr.utilities.salary_formula_helpers import (
 
 
 class CustomSalaryStructureAssignment(SalaryStructureAssignment):
+    def validate(self):
+        # the category decides the structure, so the two can never disagree
+        if self.get("custom_pay_category"):
+            self.salary_structure = frappe.db.get_value("Pay Category", self.custom_pay_category, "salary_structure")
+        super().validate()
+
     def _get_component_eval_context(self):
         data = super()._get_component_eval_context()
         employee = self.employee
@@ -68,6 +75,8 @@ class CustomSalaryStructureAssignment(SalaryStructureAssignment):
                 "overtime_hours": lambda: 0.0,
                 "gzt_overtime_hours": lambda: 0.0,
                 "deficiency_hours": lambda: 0.0,
+                "deficiency_amount": lambda: 0.0,
+                "deficiency_adjustment": lambda: 0.0,
                 "overtime_multiplier": lambda: overtime_multiplier(employee),
                 "gzt_overtime_multiplier": lambda: gzt_overtime_multiplier(employee),
                 "pending_advance": lambda: 0.0,

@@ -20,7 +20,7 @@ actually reads from.
 import calendar
 
 import frappe
-from frappe.utils import flt, getdate
+from frappe.utils import flt, get_last_day, getdate
 
 
 def days_in_month_for(date_str) -> int:
@@ -35,9 +35,70 @@ def get_attendance_rule(employee):
     return frappe.get_cached_doc("Attendance Rule", rule_name)
 
 
-def deduct_only_absences_employee(employee):
-    """Employee.custom_deduct_only_absences: only true absences reduce pay."""
-    return bool(frappe.get_cached_value("Employee", employee, "custom_deduct_only_absences"))
+PAY_BASES = ("Fixed monthly", "Absences only", "Full attendance")
+
+
+def get_pay_basis(employee, on_date=None):
+    """The pay basis in force on a date: from the Pay Category on the salary assignment of that date, else
+    Employee.custom_pay_basis, else the two legacy flags (so nobody's pay changes silently)."""
+    from spotledger_hr.utilities.pay_category import basis_from_category
+    basis = basis_from_category(employee, on_date)
+    if basis in PAY_BASES:
+        return basis
+    if frappe.get_meta("Employee").has_field("custom_pay_basis"):
+        basis = frappe.db.get_value("Employee", employee, "custom_pay_basis")
+        if basis in PAY_BASES:
+            return basis
+    vals = frappe.db.get_value("Employee", employee,
+        ["custom_generate_salary_based_on_attendance", "custom_deduct_only_absences"], as_dict=True) or {}
+    if vals.get("custom_deduct_only_absences"):
+        return "Absences only"
+    return "Full attendance" if vals.get("custom_generate_salary_based_on_attendance") else "Fixed monthly"
+
+
+def deduct_only_absences_employee(employee, on_date=None):
+    """Pay basis 'Absences only': only true absences reduce pay (no OT, no short-hour deficiency)."""
+    return get_pay_basis(employee, on_date) == "Absences only"
+
+
+def absences_reduce_pay(employee, on_date=None):
+    """'Fixed monthly' staff never lose pay to attendance; anything to deduct is typed as Deficiency."""
+    return get_pay_basis(employee, on_date) != "Fixed monthly"
+
+
+def deducts_unpaid_days(employee, on_date=None):
+    """Do days not worked reduce this employee's pay? Attendance-based pay always does. A fixed monthly salary
+    does only when its Pay Category says so (absences and unpaid leave, and typed Deficiency, then deduct
+    salary / days in the month per day); fixed monthly staff without a category keep the old behaviour."""
+    if absences_reduce_pay(employee, on_date):
+        return True
+    from spotledger_hr.utilities.pay_category import category_on
+    cat = category_on(employee, on_date)
+    return bool(cat and frappe.db.get_value("Pay Category", cat, "deduct_unpaid_days"))
+
+
+def get_pay_override(employee, period_start, field):
+    """The typed override for this employee/month/field, or None when payroll should calculate it."""
+    if not frappe.db.table_exists("Pay Override"):  # site not migrated yet
+        return None
+    start = getdate(period_start).replace(day=1)
+    row = frappe.db.get_value("Pay Override",
+        {"employee": employee, "period_start": start, "field": field}, "value")
+    return None if row is None else flt(row)
+
+
+def deficiency_adjustment(employee, base, start_date):
+    """Deficiency typed on the pay sheet: a direct amount wins over days
+    (days x monthly salary / days in the month). 0 when nothing is typed."""
+    if not deducts_unpaid_days(employee, get_last_day(start_date)):
+        return 0.0
+    amount = get_pay_override(employee, start_date, "deficiency_amount")
+    if amount is not None:
+        return amount
+    days = get_pay_override(employee, start_date, "deficiency_days")
+    if days is not None:
+        return flt(base) / days_in_month_for(start_date) * days
+    return 0.0
 
 
 def friday_absence_policy(employee, start_date, end_date):

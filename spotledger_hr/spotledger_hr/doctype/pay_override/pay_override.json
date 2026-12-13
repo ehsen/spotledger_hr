@@ -1,0 +1,34 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-12 09:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": ["employee", "employee_name", "period_start", "field", "value", "reason"],
+ "fields": [
+  {"fieldname": "employee", "fieldtype": "Link", "in_list_view": 1, "label": "Employee", "options": "Employee", "reqd": 1, "search_index": 1},
+  {"fetch_from": "employee.employee_name", "fieldname": "employee_name", "fieldtype": "Data", "in_list_view": 1, "label": "Employee Name", "read_only": 1},
+  {"fieldname": "period_start", "fieldtype": "Date", "in_list_view": 1, "label": "Payroll Month (first day)", "reqd": 1, "search_index": 1},
+  {"fieldname": "field", "fieldtype": "Select", "in_list_view": 1, "label": "Field", "options": "paid_days\novertime_hours\ngzt_overtime_hours\nshort_hours\ndeficiency_days\ndeficiency_amount", "reqd": 1},
+  {"fieldname": "value", "fieldtype": "Float", "in_list_view": 1, "label": "Value", "precision": "2"},
+  {"fieldname": "reason", "fieldtype": "Data", "in_list_view": 1, "label": "Reason"}
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-12 09:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Spotledger Hr",
+ "name": "Pay Override",
+ "naming_rule": "Random",
+ "owner": "Administrator",
+ "permissions": [
+  {"create": 1, "delete": 1, "read": 1, "role": "System Manager", "write": 1},
+  {"create": 1, "delete": 1, "read": 1, "role": "HR Manager", "write": 1},
+  {"create": 1, "delete": 1, "read": 1, "role": "HR User", "write": 1},
+  {"create": 1, "delete": 1, "read": 1, "role": "Accounts Manager", "write": 1}
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "employee_name"
+}

@@ -242,7 +242,7 @@ class AttendanceController(Attendance):
 
             # Deduct-only-for-absences employees: a genuine worked day is Present
             # however short, and its shortfall is not a deficiency.
-            if deduct_only_absences_employee(self.employee) and self.has_genuine_same_day_pair():
+            if deduct_only_absences_employee(self.employee, self.attendance_date) and self.has_genuine_same_day_pair():
                 self.custom_deficiency_hours = 0
                 if summary.get('regular_hours', 0) > 0 and self.status == 'Absent':
                     self.status = 'Present'

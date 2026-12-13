@@ -25,7 +25,12 @@ import frappe
 from frappe.utils import flt, getdate
 from hrms.payroll.doctype.salary_slip.salary_slip import SalarySlip
 
+from spotledger_hr.utilities.holidays import weekly_off_dates
 from spotledger_hr.utilities.salary_formula_helpers import (
+    absences_reduce_pay,
+    deducts_unpaid_days,
+    deficiency_adjustment,
+    get_pay_override,
     deduct_only_absences_employee,
     compute_hourly_rate,
     friday_absence_policy,
@@ -48,6 +53,8 @@ class CustomSalarySlip(SalarySlip):
                 "overtime_hours": self._overtime_hours,
                 "gzt_overtime_hours": self._gzt_overtime_hours,
                 "deficiency_hours": self._deficiency_hours,
+                "deficiency_amount": self._deficiency_amount,
+                "deficiency_adjustment": self._deficiency_adjustment,
                 "overtime_multiplier": self._overtime_multiplier,
                 "gzt_overtime_multiplier": self._gzt_overtime_multiplier,
                 "pending_advance": self._pending_advance,
@@ -65,9 +72,10 @@ class CustomSalarySlip(SalarySlip):
         self.payment_days = self._paid_days()
         self.leave_without_pay = self._lwp_days()
         # Days before joining are neither paid nor absent.
+        # extra paid days (typed on the pay sheet) can push payment_days past the month: never negative
         self.absent_days = max(
             self._days_in_month() - self._pre_joining_days() - self.payment_days, 0
-        ) if self._joins_within_period() else self._days_in_month() - self.payment_days
+        ) if self._joins_within_period() else max(self._days_in_month() - self.payment_days, 0)
 
     # -- calendar / attendance rule -----------------------------------
 
@@ -142,6 +150,9 @@ class CustomSalarySlip(SalarySlip):
         joining = self.joining_date
         if joining and joining > getdate(self.end_date):
             return 0
+        typed = self._ov("paid_days")
+        if typed is not None:
+            return max(0, typed)
         start = self._effective_start_date()
         end = self._effective_end_date()
         total_days = self._days_in_month()
@@ -149,17 +160,22 @@ class CustomSalarySlip(SalarySlip):
         relieved = relieving and getdate(self.start_date) <= relieving <= getdate(self.end_date)
         if relieved or self._joins_within_period():
             total_days = (end - start).days + 1
-        unpaid_absences = frappe.db.sql(
+        if not deducts_unpaid_days(self.employee, self.end_date):
+            # Fixed monthly: only joining and leaving shorten the month
+            return max(0, total_days)
+        # Weekly offs come from the employee's Holiday List (Sunday where it has none): never deducted
+        weekly_offs = weekly_off_dates(self.employee, start, end)
+        absent_dates = frappe.db.sql_list(
             """
-            SELECT COUNT(DISTINCT attendance_date) FROM `tabAttendance`
+            SELECT DISTINCT attendance_date FROM `tabAttendance`
             WHERE employee=%(employee)s
               AND attendance_date BETWEEN %(start)s AND %(end)s
               AND status='Absent'
               AND docstatus=1
-              AND DAYOFWEEK(attendance_date) != 1  -- MySQL/MariaDB: 1 = Sunday
             """,
             {"employee": self.employee, "start": start, "end": end},
-        )[0][0]
+        )
+        unpaid_absences = len([d for d in absent_dates if getdate(d) not in weekly_offs])
         eligible, _ = friday_absence_policy(self.employee, start, end)
         paid = total_days - flt(unpaid_absences) - self._lwp_days() + eligible
         return max(0, paid)
@@ -198,7 +214,10 @@ class CustomSalarySlip(SalarySlip):
     # -- attendance sums -----------------------------------------------
 
     def _overtime_hours(self):
-        if deduct_only_absences_employee(self.employee):
+        typed = self._ov("overtime_hours")
+        if typed is not None:
+            return typed
+        if deduct_only_absences_employee(self.employee, self.end_date):
             return 0.0
         return flt(
             frappe.db.sql(
@@ -214,7 +233,10 @@ class CustomSalarySlip(SalarySlip):
         )
 
     def _gzt_overtime_hours(self):
-        if deduct_only_absences_employee(self.employee):
+        typed = self._ov("gzt_overtime_hours")
+        if typed is not None:
+            return typed
+        if deduct_only_absences_employee(self.employee, self.end_date):
             return 0.0
         return flt(
             frappe.db.sql(
@@ -230,8 +252,11 @@ class CustomSalarySlip(SalarySlip):
         )
 
     def _deficiency_hours(self):
+        typed = self._ov("short_hours")
+        if typed is not None:
+            return typed
         eligible, hours = friday_absence_policy(self.employee, self.start_date, self._effective_end_date())
-        if deduct_only_absences_employee(self.employee):
+        if deduct_only_absences_employee(self.employee, self.end_date):
             return eligible * hours
         return flt(
             frappe.db.sql(
@@ -244,6 +269,34 @@ class CustomSalarySlip(SalarySlip):
                 {"employee": self.employee, "start": self.start_date, "end": self._effective_end_date()},
             )[0][0]
         ) + eligible * hours
+
+    def _ov(self, field):
+        """Typed pay-sheet override for this slip's month, or None. The pay sheet sets
+        flags.ignore_pay_overrides to ask what payroll WOULD calculate."""
+        if self.flags.get("ignore_pay_overrides"):
+            return None
+        return get_pay_override(self.employee, self.start_date, field)
+
+    def _base(self):
+        base = flt(getattr(self, "_salary_structure_assignment", None) and self._salary_structure_assignment.get("base"))
+        if not base:
+            base = flt(frappe.db.get_value("Salary Structure Assignment",
+                {"employee": self.employee, "salary_structure": self.salary_structure, "docstatus": 1},
+                "base", order_by="from_date desc"))
+        return base
+
+    def _deficiency_adjustment(self):
+        """Deficiency typed on the pay sheet (days or amount); 0 when nothing is typed."""
+        if self.flags.get("ignore_pay_overrides"):
+            return 0.0
+        return deficiency_adjustment(self.employee, self._base(), self.start_date)
+
+    def _deficiency_amount(self):
+        """Wage staff: typed Deficiency wins, otherwise short hours x hourly rate."""
+        typed = self._deficiency_adjustment()
+        if typed:
+            return typed
+        return self._deficiency_hours() * self._hourly_rate()
 
     # -- advances --------------------------------------------------------
 
