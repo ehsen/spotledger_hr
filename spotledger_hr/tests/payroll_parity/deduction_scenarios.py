@@ -134,7 +134,7 @@ def t_missing_attendance():
 	check("post leaves the employee out with the reason", any(x["employee"] == emp and "Attendance missing" in x["reason"] for x in post["skipped"]), post["skipped"][:2])
 	att = H.pay_sheet_attendance("2026-12-01", employees=[emp])
 	check("attendance check reports no check-ins for December", att["through"] is None and att["required"] == 1, att)
-	frappe.db.rollback()
+	# no rollback here: run() rolls back to its own savepoint, and a full rollback would destroy that savepoint
 
 
 for name, fn in [("categories", t_categories), ("gate", t_gate), ("lwp", t_lwp_and_absent), ("weekly offs", t_weekly_offs), ("defaults", t_defaults), ("missing attendance", t_missing_attendance)]:
