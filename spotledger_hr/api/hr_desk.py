@@ -350,6 +350,21 @@ def _assign_holiday_list(new_emp, old_name, from_date):
 	doc.submit()
 
 
+def employee_default_holiday_list(doc, method=None):
+	"""A brand-new employee has no Holiday List Assignment, so pay/attendance fail with 'No Holiday List was
+	found'. Give them the company default list from their joining date (rejoin makes its own)."""
+	if doc.flags.get("skip_holiday_assignment") or frappe.db.exists("Holiday List Assignment",
+			{"applicable_for": "Employee", "assigned_to": doc.name, "docstatus": 1}):
+		return
+	hl = doc.get("holiday_list") or frappe.db.get_value("Company", doc.company, "default_holiday_list")
+	if not hl or not doc.date_of_joining:
+		return
+	a = frappe.get_doc({"doctype": "Holiday List Assignment", "applicable_for": "Employee",
+		"assigned_to": doc.name, "from_date": doc.date_of_joining, "holiday_list": hl})
+	a.insert(ignore_permissions=True)
+	a.submit()
+
+
 @frappe.whitelist(methods=["POST"])
 def rejoin(employee, joining_date, base=None, structure=None, department=None, designation=None, category=None):
 	"""A returning employee gets a NEW Employee record copied from the old one, so each stint keeps its own
@@ -382,6 +397,10 @@ def rejoin(employee, joining_date, base=None, structure=None, department=None, d
 		new.department = department
 	if designation:
 		new.designation = designation
+	new.flags.skip_holiday_assignment = True
+	if old.attendance_device_id:
+		# the card/biometric ID is unique: it moves to the new stay (the old record keeps its history)
+		frappe.db.set_value("Employee", old.name, "attendance_device_id", None, update_modified=False)
 	new.insert()
 	_assign_holiday_list(new, old.name, join)
 	a = frappe.get_doc({"doctype": "Salary Structure Assignment", "employee": new.name, "salary_structure": structure,

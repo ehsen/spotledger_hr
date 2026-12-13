@@ -158,6 +158,9 @@ override_doctype_class = {
 # both caused the attendance rule engine to run twice per save).
 
 doc_events = {
+	"Employee": {
+		"after_insert": "spotledger_hr.api.hr_desk.employee_default_holiday_list",
+	},
     "Attendance Rule": {
         "validate": [
             "spotledger_hr.spotledger_hr.doctype.attendance_rule.attendance_rule.validate_friday_absence_policy",
