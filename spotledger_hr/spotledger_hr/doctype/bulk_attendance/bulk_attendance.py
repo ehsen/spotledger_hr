@@ -663,6 +663,10 @@ def create_employee_attendance(employee, from_date, to_date, absent_off_days=Non
     OUT are skipped: they need fixing first."""
     frappe.has_permission("Attendance", "create", throw=True)
     absent_off_days = set(json.loads(absent_off_days) if isinstance(absent_off_days, str) else (absent_off_days or []))
+    # never mark days that have not happened yet (a month still running would get every coming day marked Absent)
+    to_date = min(getdate(to_date), getdate(frappe.utils.nowdate()))
+    if getdate(from_date) > getdate(to_date):
+        return {"present": 0, "absent": 0, "absent_off_days": 0, "already_marked": 0, "off_days_skipped": 0, "incomplete": [], "failed": []}
     data = _employee_days(employee, from_date, to_date)
     res = {"present": 0, "absent": 0, "absent_off_days": 0, "already_marked": 0, "off_days_skipped": 0,
            "incomplete": [], "failed": []}

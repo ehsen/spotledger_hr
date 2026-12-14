@@ -145,6 +145,7 @@ jinja = {
 override_doctype_class = {
 	"Attendance": "spotledger_hr.controllers.attendance_controller.AttendanceController",
 	"Salary Slip": "spotledger_hr.controllers.salary_slip_controller.CustomSalarySlip",
+	"Payroll Entry": "spotledger_hr.controllers.payroll_entry_controller.CustomPayrollEntry",
 	"Salary Structure Assignment": "spotledger_hr.controllers.salary_structure_assignment_controller.CustomSalaryStructureAssignment",
 }
 
@@ -157,6 +158,9 @@ override_doctype_class = {
 # both caused the attendance rule engine to run twice per save).
 
 doc_events = {
+	"Employee": {
+		"after_insert": "spotledger_hr.api.hr_desk.employee_default_holiday_list",
+	},
     "Attendance Rule": {
         "validate": [
             "spotledger_hr.spotledger_hr.doctype.attendance_rule.attendance_rule.validate_friday_absence_policy",
@@ -168,8 +172,10 @@ doc_events = {
 		"before_validate": "spotledger_hr.payroll_overrides.split_party_required_lines",
 	},
 	"Salary Slip": {
-		"on_submit": "spotledger_hr.payroll_advance_link.link_deductions",
-		"on_cancel": "spotledger_hr.payroll_advance_link.unlink_deductions",
+		"on_submit": ["spotledger_hr.payroll_advance_link.link_deductions",
+			"spotledger_hr.api.hr_desk.slip_submitted_mark_leaver"],
+		"on_cancel": ["spotledger_hr.payroll_advance_link.unlink_deductions",
+			"spotledger_hr.api.hr_desk.slip_cancelled_unmark_leaver"],
 	},
 	"Employee Advance Deduction": {
 		"before_cancel": "spotledger_hr.payroll_advance_link.block_cancel_if_processed",
@@ -179,6 +185,10 @@ doc_events = {
 
 # Scheduled Tasks
 # ---------------
+
+scheduler_events = {
+	"daily": ["spotledger_hr.api.hr_desk.apply_due_transfers", "spotledger_hr.utilities.pay_category.sync_all"],
+}
 
 # scheduler_events = {
 # 	"all": [

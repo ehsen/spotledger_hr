@@ -1,0 +1,142 @@
+{
+ "actions": [],
+ "autoname": "field:category_name",
+ "creation": "2026-12-12 15:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "category_name",
+  "enabled",
+  "section_how",
+  "attendance_required",
+  "shift_hours",
+  "income_tax",
+  "recover_advances",
+  "deduct_unpaid_days",
+  "section_map",
+  "salary_structure",
+  "pay_basis",
+  "summary"
+ ],
+ "fields": [
+  {
+   "fieldname": "category_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Category Name",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "default": "1",
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Offer When Assigning Salaries"
+  },
+  {
+   "fieldname": "section_how",
+   "fieldtype": "Section Break",
+   "label": "How is this person paid?"
+  },
+  {
+   "default": "0",
+   "fieldname": "attendance_required",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Attendance Required",
+   "description": "Off: a fixed monthly salary, nothing is taken off automatically. On: pay follows the days present."
+  },
+  {
+   "depends_on": "attendance_required",
+   "fieldname": "shift_hours",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Working Hours",
+   "options": "\nFixed shift hours\nVariable hours",
+   "description": "Fixed shift hours: short hours are deducted and overtime is paid. Variable hours: paid for the days present, hours do not matter."
+  },
+  {
+   "default": "0",
+   "fieldname": "income_tax",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Income Tax Deducted"
+  },
+  {
+   "default": "0",
+   "fieldname": "recover_advances",
+   "fieldtype": "Check",
+   "label": "Recover Employee Advances From Pay"
+  },
+  {
+   "fieldname": "section_map",
+   "fieldtype": "Section Break",
+   "label": "Calculation"
+  },
+  {
+   "fieldname": "salary_structure",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Salary Structure",
+   "options": "Salary Structure",
+   "reqd": 1,
+   "description": "Only structures that can do what the answers above ask for are offered."
+  },
+  {
+   "fieldname": "pay_basis",
+   "fieldtype": "Data",
+   "label": "Pay Basis (worked out)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "summary",
+   "fieldtype": "Small Text",
+   "label": "In plain words",
+   "read_only": 1
+  },
+  {
+   "fieldname": "deduct_unpaid_days",
+   "fieldtype": "Check",
+   "label": "Deduct days not worked",
+   "default": "0",
+   "description": "Absences, unpaid leave and typed Deficiency reduce the salary by salary \u00f7 days in the month per day. Attendance-based categories always deduct."
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-12 15:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Spotledger Hr",
+ "name": "Pay Category",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "role": "System Manager",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "role": "HR Manager",
+   "write": 1
+  },
+  {
+   "read": 1,
+   "role": "HR User"
+  },
+  {
+   "read": 1,
+   "role": "Accounts Manager"
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "category_name"
+}
